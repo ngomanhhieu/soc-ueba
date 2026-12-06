@@ -3,11 +3,10 @@
 {% block title %}Overview{% endblock %}
 {% block body %}
 {% set lanl_days = d.alerts_per_day.get('lanl', []) %}
-{% set cert_days = d.alerts_per_day.get('cert', []) %}
 <div class="page-head">
   <div>
     <h1>Overview</h1>
-    <p>Users and hosts whose behaviour changed the most{% if lanl_days %} · LANL up to <b>{{ lanl_days[-1].day }}</b>{% endif %}{% if cert_days %} · CERT up to <b>{{ cert_days[-1].day }}</b>{% endif %}</p>
+    <p>Users and hosts whose behaviour changed the most{% if lanl_days %} · LANL up to <b>{{ lanl_days[-1].day }}</b>{% endif %}</p>
   </div>
   <div class="chips">
     {% if demo %}<span class="pill live" title="Datasets not in the demo still show their full results"><i class="dot"></i>Demo running · {{ demo|join(' · ') }}</span>
@@ -33,7 +32,7 @@
     <span class="k">Time to detect (MTTD)</span>
     <span class="v">{% if mttd.get('lanl') %}{{ '%.1f' % mttd.lanl.mttd_days }}<small>d LANL</small>{% else %}—{% endif %}</span>
     {% if mttd.get('lanl') %}<span class="prog"><i data-w="{{ (100 * mttd.lanl.detected / mttd.lanl.attackers)|round|int }}"></i></span>{% endif %}
-    <span class="s">{% if mttd.get('lanl') %}{{ mttd.lanl.detected }}/{{ mttd.lanl.attackers }} attackers caught{% endif %}{% if mttd.get('cert') %}; CERT {{ '%.1f' % mttd.cert.mttd_days }} d, {{ mttd.cert.detected }}/{{ mttd.cert.attackers }}{% endif %}</span>
+    <span class="s">{% if mttd.get('lanl') %}{{ mttd.lanl.detected }}/{{ mttd.lanl.attackers }} attackers caught{% endif %}</span>
   </div>
   <div class="kpi" title="Measured in real time on this console: incident appears → verdict saved (MTTA) / → first response approved (MTTR)">
     <span class="k">Time to respond</span>
@@ -53,7 +52,7 @@
     <div class="mini">
     {% for i in attention[:5] %}
       <a class="mi {{ i.severity }}" href="/incidents/{{ i.incident_id }}">
-        <span class="top"><b>{{ i.entity.removeprefix('host:') }}</b><span class="tag">{{ 'LANL' if i.dataset == 'lanl' else 'CERT' }}</span>
+        <span class="top"><b>{{ i.entity.removeprefix('host:') }}</b>
           <span class="faint small">{{ i.last_seen[:10] }}</span></span>
         <span class="txt">{{ headline(i) }}</span>
       </a>
@@ -66,7 +65,7 @@
     {% for r in risky[:6] %}
       <a href="/incidents/{{ r.incident_id }}" class="rk">
         <span class="no">{{ loop.index }}</span>
-        <span class="who-e"><b>{{ r.entity.removeprefix('host:') }}</b><span>{{ 'Host' if r.entity.startswith('host:') else ('Employee' if r.dataset == 'cert' else 'Account') }}, {{ 'LANL' if r.dataset == 'lanl' else 'CERT' }}</span></span>
+        <span class="who-e"><b>{{ r.entity.removeprefix('host:') }}</b><span>{{ 'Host' if r.entity.startswith('host:') else 'Account' }}</span></span>
         <span class="ev"><b>{{ r.hits }}</b> detection{{ 's' if r.hits != 1 }}<br><span>over {{ r.days }} day{{ 's' if r.days != 1 }}</span></span>
         {{ sev(r.severity) }}</a>
     {% endfor %}
@@ -76,17 +75,14 @@
 
 <div class="dash-grid even">
   <section class="panel">
-    <header class="ph"><h2><svg class="icon ti ml"><use href="#i-chart"/></svg>Detections per day</h2>
-      <div class="tabs" data-tabs="perday"><button class="on" data-for="lanl">LANL</button><button data-for="cert">CERT</button></div></header>
+    <header class="ph"><h2><svg class="icon ti ml"><use href="#i-chart"/></svg>Detections per day</h2></header>
     <div data-pane="perday-lanl" class="chart" data-chart="perday" data-ds="lanl"></div>
-    <div data-pane="perday-cert" class="chart" data-chart="perday" data-ds="cert" hidden></div>
     <div class="legend"><span><i class="rule"></i>Sigma rules</span><span><i class="ml"></i>Machine learning</span></div>
   </section>
   <section class="panel">
-    <header class="ph"><h2><svg class="icon ti acc"><use href="#i-grid"/></svg>Attack stages over time</h2>
-      <div class="tabs" data-tabs="heat"><button class="on" data-for="lanl">LANL · days</button><button data-for="cert">CERT · weeks</button></div></header>
-    {% for ds in ('lanl', 'cert') %}{% set hm = heat.get(ds) %}
-    <div data-pane="heat-{{ ds }}" {{ 'hidden' if ds == 'cert' }}>
+    <header class="ph"><h2><svg class="icon ti acc"><use href="#i-grid"/></svg>Attack stages over time</h2></header>
+    {% for ds in ('lanl',) %}{% set hm = heat.get(ds) %}
+    <div data-pane="heat-{{ ds }}">
     {% if hm and hm.rows %}
       <table class="heat">
         <tbody>

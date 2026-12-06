@@ -36,21 +36,20 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals.update(fmt_min=narrative.fmt_minutes, hits=narrative.hits,
                              headline=narrative.headline, reason_text=narrative.reason_text,
-                             feature_label=narrative.label, phase_color=narrative.phase_color)
+                             feature_label=narrative.label)
 throttle = LoginThrottle()
 
 VERDICTS = {"true_positive": "Real attack", "benign_positive": "Unusual but legitimate",
             "false_positive": "False alarm", "needs_more_info": "Needs more information"}
 ACTION_LABEL = {"block_source_host": "Block source host (add IOC)",
                 "reset_credentials": "Lock & reset passwords", "monitor_closely": "Watch reached hosts",
-                "monitor_account": "Keep watching", "block_usb": "Block USB ports",
-                "block_outbound": "Block outbound data", "restrict_access": "Restrict access rights"}
+                "monitor_account": "Keep watching"}
 TACTIC_ORDER = ["Reconnaissance", "Resource Development", "Initial Access", "Execution",
                 "Persistence", "Privilege Escalation", "Defense Evasion", "Stealth", "Credential Access",
                 "Discovery", "Lateral Movement", "Collection", "Command and Control",
                 "Exfiltration", "Impact"]
 STATUS_LABEL = {"new": "New", "investigating": "Investigating", "closed": "Closed"}
-DATASET_LABEL = {"lanl": "LANL · sign-ins", "cert": "CERT · insider"}
+DATASET_LABEL = {"lanl": "LANL · sign-ins"}
 IOC_ACTIONS = {"block_source_host"}
 
 
@@ -171,9 +170,9 @@ def dashboard(request: Request):
                      "level": i["max_risk"] / (peak[(i["dataset"], i["entity_type"])] or 1)}
                     for i in open_rows), key=lambda x: -x["level"])[:8]
     from soc.replay import clock, fmt
-    mode = {ds: clock(ds) for ds in ("lanl", "live", "cert")}
+    mode = {ds: clock(ds) for ds in ("lanl", "live")}
     demo = [f"{name} {fmt(ds, mode[ds])}" for ds, name in
-            (("lanl", "LANL test"), ("live", "LANL new days"), ("cert", "CERT"))
+            (("lanl", "LANL test"), ("live", "LANL new days"))
             if mode[ds] is not None]
     heat = {ds: heat_rows(h) for ds, h in d.get("heat", {}).items()}
     mp = HERE.parents[1] / "soc" / "reports" / "soc_metrics.json"
@@ -212,7 +211,7 @@ def incident(request: Request, inc_id: str):
     except Exception:
         ev = {}
     chain = inc.get("attack_chain") or {}
-    svg = chain_svg(chain) if inc["dataset"] == "lanl" and chain.get("attacker_hosts") else ""
+    svg = chain_svg(chain) if chain.get("attacker_hosts") else ""
     # "vì sao bị phát hiện": gom cảnh báo theo loại phát hiện
     why = {}
     for a in alerts:
@@ -227,20 +226,13 @@ def incident(request: Request, inc_id: str):
             if r not in w["reasons"]:
                 w["reasons"].append(r)
     why = sorted(why.values(), key=lambda w: (w["source"] != "ml", -w["n"]))
-    phases = {}
-    for s in chain.get("steps", []):
-        phases.setdefault(s["phase"], []).append(s)
     return render(request, "incident.html", inc=inc, alerts=alerts, ev=ev, chain=chain,
-                  chain_svg=svg, why=why, phases=phases, PHASES=PHASE_INFO, EV_LABEL=EV_LABEL)
+                  chain_svg=svg, why=why, EV_LABEL=EV_LABEL)
 
 
-PHASE_INFO = [("Access", "unusual logons"), ("Preparation", "job hunting, rare websites"),
-              ("Installation", "tools copied to USB"), ("Exfiltration", "data leaves via USB / email")]
 EV_LABEL = {"destination.host": "Hosts signed in to", "source.host": "Signed in from",
             "user.name": "Accounts", "auth.type": "Authentication", "logon.type": "Logon type",
-            "event.outcome": "Result", "event.action": "Action", "event.dataset": "Activity type",
-            "host.name": "PCs used", "url.domain": "Websites", "url.category": "Website category",
-            "file.extension": "File types copied", "rare_domains": "Very rare websites"}
+            "event.outcome": "Result", "event.action": "Action"}
 
 
 def sparkline(vals: list, w: int = 120, h: int = 30) -> dict:
@@ -260,8 +252,8 @@ def mix(counts: list) -> list:
 
 
 def heat_rows(h: dict) -> dict:
-    """Heatmap giai đoạn ATT&CK × thời gian: mức màu 0–5 theo thang log (một giai đoạn như
-    Exfiltration của CERT lớn gấp trăm lần các giai đoạn khác – thang tuyến tính sẽ xoá mất chúng)."""
+    """Heatmap giai đoạn ATT&CK × thời gian: mức màu 0–5 theo thang log (một giai đoạn có thể lớn
+    gấp trăm lần các giai đoạn khác – thang tuyến tính sẽ xoá mất chúng)."""
     import math
     order = {t: i for i, t in enumerate(TACTIC_ORDER)}
     mx = max([n for row in h["cells"].values() for n in row.values()] + [1])
@@ -390,8 +382,7 @@ def entity(request: Request, entity: str):
                             "hot": k in hot, "ratio": (v + 1) / (b + 1)})
         compare.sort(key=lambda c: (not c["hot"], -c["ratio"]))
         compare = [c for c in compare if c["hot"] or c["today"] != c["base"]][:10]
-    kind = "host" if entity.startswith("host:") else (
-        "employee" if (incs and incs[0]["dataset"] == "cert") else "account")
+    kind = "host" if entity.startswith("host:") else "account"
     return render(request, "entity.html", entity=entity, alerts=al, incidents=incs,
                   per_day=sorted(days.values(), key=lambda x: x["day"]), focus=focus,
                   compare=compare, kind=kind)
@@ -421,10 +412,10 @@ def audit(request: Request):
 # ---------------------------------------------------------------- demo replay (lead)
 # Chạy pipeline thành TIẾN TRÌNH RIÊNG (dùng user ES soc_pipeline) – web app không giữ quyền ghi
 # dữ liệu phát hiện. Mỗi lúc chỉ 1 tác vụ.
-REPLAY_CMDS = {f"{ds}_{a}": cmd for ds in ("lanl", "live", "cert") for a, cmd in (
+REPLAY_CMDS = {f"{ds}_{a}": cmd for ds in ("lanl", "live") for a, cmd in (
     ("reset", ["-m", "soc.replay", "reset", "--dataset", ds]),
-    ("next", ["-m", "soc.replay", "next", "--dataset", ds] + (["--days", "7"] if ds == "cert" else [])),
-    ("restore", ["-m", "soc.elastic.ingest", "--dataset", "cert" if ds == "cert" else "lanl"]))}
+    ("next", ["-m", "soc.replay", "next", "--dataset", ds]),
+    ("restore", ["-m", "soc.elastic.ingest", "--dataset", "lanl"]))}
 JOB = {"proc": None, "action": None, "by": None, "at": None}
 JOB_LOG = STATE_DIR / "replay_job.log"
 REPO = HERE.parents[1]
@@ -435,7 +426,7 @@ def replay_state() -> dict:
     p = JOB["proc"]
     lines = JOB_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-25:] \
         if JOB_LOG.exists() else []
-    return {"day": {ds: fmt(ds, clock(ds)) for ds in ("lanl", "live", "cert")},
+    return {"day": {ds: fmt(ds, clock(ds)) for ds in ("lanl", "live")},
             "running": bool(p and p.poll() is None), "action": JOB["action"], "by": JOB["by"],
             "at": JOB["at"], "exit_code": None if not p or p.poll() is None else p.returncode,
             "log": [ln for ln in lines if "Warning" not in ln and "warn(" not in ln],

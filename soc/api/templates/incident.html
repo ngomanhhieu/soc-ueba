@@ -9,7 +9,7 @@
     <span class="faint small mono">{{ inc.incident_id }}</span>{{ truth(inc, show_truth) }}</div>
   <p class="sentence">{{ headline(inc) }}</p>
   <div class="meta">
-    <span><a href="/entity/{{ inc.entity }}">{{ inc.entity }}</a> · {{ 'host' if inc.entity_type == 'host' else ('employee' if inc.dataset == 'cert' else 'account') }} profile</span>
+    <span><a href="/entity/{{ inc.entity }}">{{ inc.entity }}</a> · {{ 'host' if inc.entity_type == 'host' else 'account' }} profile</span>
     <span>{{ inc.opened_at[:10] }}{% if inc.last_seen[:10] != inc.opened_at[:10] %} → {{ inc.last_seen[:10] }}{% endif %}</span>
     <span>{{ hits(inc) }} detection{{ 's' if hits(inc) != 1 }}</span>
     <span class="stepper">
@@ -44,26 +44,6 @@
         <td><a href="/entity/{{ e.user }}">{{ e.user }}</a></td><td class="mono">{{ e.src }} → {{ e.dst }}</td><td>{{ e.auth }}</td>
         <td class="num">{{ e.n }}</td><td>{{ mitre([e.mitre]) }}</td></tr>{% endfor %}
       </tbody></table></details>
-  </section>
-  {% elif inc.dataset == 'cert' and chain.steps %}
-  <section class="block">
-    <header><h2>Attack story</h2><p>{{ chain.window[0] }} → {{ chain.window[1] }} · highlighted = new for this employee (not seen in the previous 30 days)</p></header>
-    <div class="phases">
-    {% for name, desc in PHASES %}{% set items = phases.get(name, []) %}
-      <div class="phase {{ phase_color(name) }} {{ 'off' if not items }}">
-        <h4>{{ name }} <span class="faint">{{ items|selectattr('new')|list|length }} new</span></h4>
-        <div class="desc">{{ desc }}</div>
-        {% for s in items %}
-        <div class="ev {{ 'is-new' if s.new }}">
-          <div class="d">{{ s.date }} · {{ s.first }}{% if s.new %}<span class="tag new">NEW</span>{% endif %}</div>
-          <div class="n">{{ s.name }}{% if s.count > 1 %} <span class="faint">×{{ s.count }}</span>{% endif %}</div>
-          {% if s.examples %}<div class="x">{{ s.examples|join(', ') }}</div>{% endif %}
-        </div>
-        {% else %}<div class="ev faint">nothing</div>{% endfor %}
-      </div>
-    {% endfor %}
-    </div>
-    <div class="chips mt">{{ mitre(chain.mitre_ids) }}</div>
   </section>
   {% endif %}
 

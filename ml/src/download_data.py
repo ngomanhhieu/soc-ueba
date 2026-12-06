@@ -3,14 +3,11 @@
 LANL: server bắt điền email + mục đích để cấp link (token lưu ở lanl/.token, KHÔNG commit),
 và giới hạn ~8KB/s mỗi kết nối → tải song song theo đoạn (HTTP Range). File auth sắp theo thời
 gian nên chỉ cần phần đầu (--lanl-gb) là đủ các ngày có red team (ngày 1–15 ≈ 92% red team).
-CERT r4.2: tải thẳng từ KiltHub (CMU), có kiểm tra SHA-256.
 
 Ví dụ:
   python src/download_data.py lanl --email ban@gmail.com --lanl-gb 2.6 --connections 16
-  python src/download_data.py cert
 """
 import argparse
-import hashlib
 import shutil
 import sys
 import time
@@ -18,14 +15,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from config import CERT_RAW, LANL_RAW
+from config import LANL_RAW
 
 UA = {"User-Agent": "Mozilla/5.0 (soc-ueba research download)"}
 LANL_BASE = "https://csr.lanl.gov"
-CERT_FILES = {  # tên file: id trên figshare (KiltHub article 12841247)
-    "SEI_Insider_README.txt": 24860765, "answers.tar.bz2": 24857828,
-    "CHECKSUMS-sha256.txt": 24857831, "r4.2.tar.bz2": 24856766,
-}
 PART_SIZE = 16 << 20
 
 
@@ -113,36 +106,15 @@ def download_lanl(args):
               "dừng trước đó nếu --end-day nằm trong phần đã tải)")
 
 
-def download_cert(_args):
-    CERT_RAW.mkdir(parents=True, exist_ok=True)
-    for name, fid in CERT_FILES.items():
-        dest = CERT_RAW / name
-        if dest.exists():
-            continue
-        print("CERT:", name)
-        with _get(f"https://ndownloader.figshare.com/files/{fid}", timeout=300) as r, \
-                open(dest, "wb") as f:
-            shutil.copyfileobj(r, f, 1 << 20)
-    sums = dict(line.split()[::-1] for line in
-                (CERT_RAW / "CHECKSUMS-sha256.txt").read_text().splitlines() if line.strip())
-    for name in ("r4.2.tar.bz2", "answers.tar.bz2"):
-        h = hashlib.sha256()
-        with open(CERT_RAW / name, "rb") as f:
-            for blk in iter(lambda: f.read(1 << 22), b""):
-                h.update(blk)
-        ok = sums.get(name, sums.get(f"./{name}")) == h.hexdigest()
-        print(f"  {name}: SHA-256 {'OK' if ok else 'SAI – tải lại!'}")
-
-
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("dataset", choices=["lanl", "cert"])
+    ap.add_argument("dataset", choices=["lanl"])
     ap.add_argument("--email")
     ap.add_argument("--usage", default="University graduation project: SOC/UEBA anomaly detection research")
     ap.add_argument("--lanl-gb", type=float, default=2.6, help="0 = tải cả file 7.6GB")
     ap.add_argument("--connections", type=int, default=16)
     args = ap.parse_args()
-    {"lanl": download_lanl, "cert": download_cert}[args.dataset](args)
+    download_lanl(args)
 
 
 if __name__ == "__main__":

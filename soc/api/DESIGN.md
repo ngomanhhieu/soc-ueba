@@ -105,7 +105,7 @@ first ("what needs attention?", "what happened?", "why was it flagged?"), in pla
 - IBM Plex Sans for interface text, IBM Plex Mono for **data**: user / host / incident IDs, ATT&CK
   technique IDs, counts and metrics (tabular figures so columns align). Mono is not used for labels.
 - Sentence case everywhere – page titles, section titles, labels, buttons. No tracked all-caps
-  eyebrows. Acronyms keep their own case (LANL, CERT, IOC, MTTD).
+  eyebrows. Acronyms keep their own case (LANL, IOC, MTTD).
 - Fonts are self-hosted in `static/fonts/` (SIL OFL) so the strict CSP needs no external origin.
 
 ## Layout

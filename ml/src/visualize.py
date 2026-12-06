@@ -1,53 +1,27 @@
 """Trực quan hoá quá trình train và cách model chấm điểm (cho báo cáo + slide bảo vệ).
 
-  1. *_train_loss.png      – loss train/validation của Autoencoder theo epoch (chỉ CERT)
-  2. *_score_dist.png      – phân bố điểm bất thường: bình thường vs độc hại, train vs test
-  3. *_feature_importance.png – feature nào liên quan nhất tới điểm cảnh báo
-  4. *_user_timeline.png   – điểm theo thời gian của 1 insider/red team user: bị bắt lúc nào?
+  1. *_score_dist.png      – phân bố điểm bất thường: bình thường vs độc hại, train vs test
+  2. *_feature_importance.png – feature nào liên quan nhất tới điểm cảnh báo
+  3. *_user_timeline.png   – điểm theo thời gian của 1 tài khoản red team: bị bắt lúc nào?
 
-Chạy:  python src/visualize.py cert   |   python src/visualize.py lanl
+Chạy:  python src/visualize.py [lanl]
 """
 import sys
 
-import joblib
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from config import MODELS_DIR, PROCESSED_DIR, REPORTS_DIR
+from config import PROCESSED_DIR, REPORTS_DIR
 from features import FEATURE_COLS as LANL_FEATURES
 
 CFG = {
-    "cert": {"scores": "cert_scores.parquet", "label": "is_malicious", "user": "user",
-             "x": "date", "score": "alert_score", "thr": 0.995, "loss": True,
-             "parts": ["stat_score", "iforest_score", "ae_score"]},
     "lanl": {"scores": "lanl_scores.parquet", "label": "is_redteam", "user": "src_user",
-             "x": "day", "score": "alert_score", "thr": 0.99, "loss": False,
+             "x": "day", "score": "alert_score", "thr": 0.99,
              "parts": ["ecod_score", "iforest_lateral_score", "alert_score"]},
 }
-
-
-def plot_loss(ds):
-    hist = joblib.load(MODELS_DIR / f"{ds}_anomaly.joblib").get("ae_loss_history", [])
-    if not hist or not isinstance(hist[0], dict):
-        print("  (chưa có lịch sử loss – chạy lại pipeline để ghi)")
-        return
-    h = pd.DataFrame(hist)
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.plot(h["epoch"], h["train_loss"], "o-", ms=3, label="train loss")
-    ax.plot(h["epoch"], h["val_loss"], "s-", ms=3, label="validation loss (10% giữ lại)")
-    ax.set(title=f"{ds.upper()} – Autoencoder: lỗi tái tạo (MSE) theo epoch",
-           xlabel="epoch", ylabel="MSE")
-    ax.grid(alpha=0.3)
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(REPORTS_DIR / f"{ds}_train_loss.png", dpi=130)
-    plt.close(fig)
-    gap = h["val_loss"].iat[-1] / h["train_loss"].iat[-1]
-    print(f"  loss cuối: train={h['train_loss'].iat[-1]:.4f}, val={h['val_loss'].iat[-1]:.4f} "
-          f"(val/train={gap:.2f} → {'ổn, không overfit' if gap < 1.3 else 'có dấu hiệu overfit'})")
 
 
 def plot_score_dist(s, c):
@@ -70,9 +44,7 @@ def plot_score_dist(s, c):
 
 def plot_importance(ds, s, c):
     """Tương quan giữa từng feature và điểm cảnh báo trên tập test – feature nào 'đẩy' điểm lên."""
-    cols = (joblib.load(MODELS_DIR / f"{ds}_anomaly.joblib")["cols"] if ds == "cert"
-            else LANL_FEATURES)
-    cols = [x for x in cols if x in s.columns]
+    cols = [x for x in LANL_FEATURES if x in s.columns]
     test = s[s["split"] == "test"]
     imp = test[cols].corrwith(test[c["score"]], method="spearman").abs().dropna() \
         .sort_values()[-15:]
@@ -103,12 +75,10 @@ def plot_timeline(s, c):
 
 
 def main():
-    ds = sys.argv[1] if len(sys.argv) > 1 else "cert"
+    ds = sys.argv[1] if len(sys.argv) > 1 else "lanl"
     c = CFG[ds]
     s = pd.read_parquet(PROCESSED_DIR / c["scores"])
     print(f"[{ds}] vẽ biểu đồ")
-    if c["loss"]:
-        plot_loss(ds)
     for name, fig in (("score_dist", plot_score_dist(s, c)),
                       ("feature_importance", plot_importance(ds, s, c)),
                       ("user_timeline", plot_timeline(s, c))):

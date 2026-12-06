@@ -1,18 +1,18 @@
 # SOC / UEBA – Hệ thống giám sát & phân tích hành vi người dùng
 
-Phát hiện hành vi bất thường của người dùng (tài khoản bị chiếm, di chuyển ngang, insider threat)
-trên 2 bộ dữ liệu SOC chuẩn, theo kiến trúc 5 lớp như một SOC thật:
+Phát hiện hành vi bất thường của người dùng (tài khoản bị chiếm, di chuyển ngang) trên bộ dữ liệu
+xác thực LANL, theo kiến trúc 5 lớp như một SOC thật:
 
 ```
-log LANL (xác thực AD) + CERT r4.2 (insider) ──▶ Elastic Stack (Elasticsearch + Kibana, bật bảo mật)
+log LANL (xác thực AD) ──▶ Elastic Stack (Elasticsearch + Kibana, bật bảo mật)
      │
      ├─ Lớp 1  Luật Sigma (+ tương quan Sigma v2), gắn MITRE ATT&CK          soc/rules
      ├─ Lớp 2  Baseline thống kê UEBA (self / peer z-score)                  ml/src/statistical.py
-     ├─ Lớp 3  ML không giám sát: ECOD, Isolation Forest, Autoencoder,       ml/src
-     │         độ hiếm có tần suất, chống đầu độc baseline
+     ├─ Lớp 3  ML không giám sát: ECOD, Isolation Forest (di chuyển ngang),  ml/src
+     │         độ hiếm có tần suất, chống đầu độc baseline, ML mức máy
      ├─ Lớp 4  Tương quan + điểm rủi ro theo thực thể → incident             soc/risk
-     └─ Lớp 5  SOAR: tái dựng chuỗi tấn công (đồ thị xác thực / dòng thời     soc/graph
-               gian nội gián) + playbook đề xuất ứng phó gắn MITRE D3FEND,     soc/playbooks
+     └─ Lớp 5  SOAR: tái dựng chuỗi tấn công trên đồ thị xác thực            soc/graph
+               + playbook đề xuất ứng phó gắn MITRE D3FEND,                    soc/playbooks
                con người duyệt
                          │
              Web app SOC (FastAPI): hàng đợi incident, MITRE, bằng chứng,     soc/api
@@ -34,9 +34,9 @@ pip install -r requirements.txt            # torch CPU: xem ml/README.md
 copy .env.example .env                     # giá trị do script tự sinh
 
 # 1. dữ liệu + ML  (chi tiết: ml/README.md)
-python ml/src/download_data.py lanl --email <email> --lanl-gb 4.4 ; python ml/src/download_data.py cert
+python ml/src/download_data.py lanl --email <email> --lanl-gb 4.4
 python ml/src/lanl_load_auth.py --start-day 0 --end-day 29 ; python ml/src/features.py
-python ml/src/run_pipeline.py ; python ml/src/cert_http_domains.py ; python ml/src/cert_features.py ; python ml/src/cert_pipeline.py
+python ml/src/run_pipeline.py ; python ml/src/lanl_hosts.py
 
 # 2. nền tảng SOC  (chi tiết: soc/README.md)
 python soc/elastic/install_elastic.py      # Elasticsearch + Kibana 9.5.5 → F:\soc-ueba-data\elastic

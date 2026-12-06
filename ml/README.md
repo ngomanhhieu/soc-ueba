@@ -1,11 +1,10 @@
 # ml/ – Dữ liệu & ML
 
-Phát hiện hành vi bất thường của người dùng (UEBA) trên 2 bộ dữ liệu SOC chuẩn:
+Phát hiện hành vi bất thường của người dùng (UEBA) trên bộ dữ liệu xác thực LANL:
 
 | Dataset | Hành vi | Nhãn đánh giá | Dùng cho |
 |---|---|---|---|
 | **LANL** auth (Los Alamos) | xác thực Windows/AD trong mạng nội bộ | `redteam.txt` – 749 sự kiện tấn công thật | di chuyển ngang, chiếm tài khoản, người/máy |
-| **CERT r4.2** (CMU) | logon, USB, file, email, web của 1000 nhân viên | `answers/` – 70 insider | insider threat, vi phạm chính sách |
 
 ## 1. Cài đặt (Windows)
 
@@ -22,7 +21,6 @@ Dữ liệu gốc rất nặng nên **để ngoài repo**: mặc định `F:/soc
 ## 2. Tải dữ liệu
 
 ```powershell
-python src/download_data.py cert                                  # ~4.8GB, kiểm tra SHA-256
 python src/download_data.py lanl --email <email> --lanl-gb 4.4    # phần đầu file (ngày 0–29)
 ```
 - LANL bắt điền email + mục đích để cấp link (token lưu ở `lanl/.token`, hết hạn sau ~1 ngày →
@@ -30,7 +28,6 @@ python src/download_data.py lanl --email <email> --lanl-gb 4.4    # phần đầ
   **chạy lại sẽ tải tiếp**, tăng `--lanl-gb` thì chỉ tải thêm phần sau rồi nối vào.
 - Vì sao 4.4GB (/7.6GB): file auth sắp theo thời gian, **toàn bộ 749 sự kiện red team nằm ở
   ngày 1–29** (`reports/lanl_redteam_by_day.csv`).
-- CERT: giải nén `r4.2.tar.bz2` và `answers.tar.bz2` vào `<SOC_DATA_DIR>/cert/`.
 
 ## 3. Chạy pipeline
 
@@ -43,14 +40,9 @@ python features.py --workers 3                       # A2: feature user × ngày
 python experiments_lanl.py                           # A6: so sánh phương án, chọn trên val
 python lanl_online.py                                # A6: mô phỏng triển khai từng ngày (các biến thể)
 python run_pipeline.py [--ioc-feedback]              # A3–A8 với phương án đã chọn → alerts.json
+python lanl_hosts.py                                 # ML mức máy (máy bàn đạp)
 
-# CERT
-python cert_http_domains.py                          # A1: rút gọn http.csv 14GB theo domain (~3 phút)
-python cert_features.py                              # A1+A2
-python experiments_cert.py                           # A6: so sánh phương án × 3 seed
-python cert_pipeline.py --split-date 2010-09-01      # A3–A8 → alerts_cert.json
-
-python visualize.py lanl ; python visualize.py cert  # biểu đồ cho báo cáo
+python data_quality.py ; python visualize.py         # EDA + biểu đồ cho báo cáo
 ```
 
 ## 4. Các thành phần
@@ -58,7 +50,7 @@ python visualize.py lanl ; python visualize.py cert  # biểu đồ cho báo cá
 | File | Việc | Ghi chú |
 |---|---|---|
 | `config.py` | đường dẫn, hằng số | `SOC_DATA_DIR` |
-| `download_data.py` | tải LANL/CERT | song song + resume |
+| `download_data.py` | tải LANL | song song + resume |
 | `lanl_explore_redteam.py` | A1 | phân bố red team theo ngày |
 | `lanl_load_auth.py` | A1 | đọc gzip theo luồng, gắn nhãn red team |
 | `features.py` | A2 | 33 feature: khối lượng, kiểu xác thực, **so với lịch sử** (máy nguồn/đích mới, giờ lạ, cạnh mới toàn mạng), fan-in máy nguồn, nhịp thời gian. Hai giai đoạn: tổng hợp từng ngày (song song) + novelty tuần tự (có thể cách ly) |
@@ -72,8 +64,6 @@ python visualize.py lanl ; python visualize.py cert  # biểu đồ cho báo cá
 | `evaluate.py` | A6 | ROC-AUC, PR-AUC, precision/recall@k, FPR ở ngưỡng, biểu đồ ROC/PR |
 | `mitre_mapping.json` | A7 | lý do bất thường → MITRE ATT&CK |
 | `export_alerts.py` | A8 | `reports/alerts.json` đúng `schema/alert.schema.json`, tuỳ chọn `--es-url` đẩy Elasticsearch |
-| `cert_http_domains.py`, `cert_features.py`, `cert_pipeline.py` | A1–A8 cho CERT | peer group = vai trò LDAP; độ hiếm domain; tổng 7/30 ngày |
-| `experiments_cert.py` | A6 cho CERT | phương án × bộ feature × 3 seed, chọn trên val |
 
 ## 5. Thiết kế đánh giá (để bảo vệ)
 
@@ -82,7 +72,6 @@ python visualize.py lanl ; python visualize.py cert  # biểu đồ cho báo cá
   validation theo PR-AUC; test chỉ để báo cáo.
   - LANL: ngày 0 chỉ làm lịch sử, train 1–7, val 8–19, **test 20–29 – chưa từng nhìn khi thiết kế
     feature** (feature cũ được thiết kế khi đã xem red team ngày 8–15).
-  - CERT: 30 ngày đầu làm lịch sử, train → 2010-06, val 2010-07/08, test từ 2010-09.
 - Mô hình **không giám sát** – nhãn chỉ dùng để chấm điểm, không dùng để train. Riêng biến thể
   "phản hồi IOC" dùng nhãn để mô phỏng analyst → báo cáo tách riêng.
 - **Không rò nhãn vào feature**: không lấy danh sách domain/máy từ file nhãn.
@@ -94,35 +83,8 @@ python visualize.py lanl ; python visualize.py cert  # biểu đồ cho báo cá
 
 ## 6. Kết quả
 
-Chi tiết: `notebooks/01_xem_ket_qua_cert.ipynb`, `notebooks/02_xem_ket_qua_lanl.ipynb`,
+Chi tiết: `notebooks/02_xem_ket_qua_lanl.ipynb`,
 `reports/*_experiments.csv`, `reports/lanl_online.csv`.
-
-### CERT r4.2 (test từ 2010-09-01, 52 insider)
-
-Pipeline hiện tại (`cert_pipeline.py`): feature theo ngày + tổng 7/30 ngày + **xu hướng** (30 ngày
-gần nhất so với 60 ngày trước – nhắm hành vi tăng dần). Val chọn **Autoencoder** (PR-AUC val 0.138 vs
-IF 0.134 – trong mức dao động giữa seed; thử nghiệm 3 seed chọn IF → hai mô hình ngang nhau trên val).
-
-| Phương án (test) | ROC-AUC | PR-AUC | Bắt insider, 2 cảnh báo/ngày | 5 cảnh báo/ngày |
-|---|---|---|---|---|
-| Thống kê (self + peer) | 0.856 | 0.014 | 9 | 12 |
-| ECOD | 0.903 | 0.021 | 5 | 6 |
-| IF, ngày + cửa sổ (bản trước) | 0.950 | 0.058 | 27 | 35 (KB1 21/22, KB2 9/25, KB3 5/5) |
-| **AE, ngày + cửa sổ + xu hướng (pipeline)** | **0.937** | **0.079** | **27** | **38** (KB1 22/22, KB2 11/25, KB3 5/5) |
-| *Bản cũ – feature rò nhãn* | *0.907* | *0.095* | – | – |
-
-3 seed (`experiments_cert.py`, `reports/cert_experiments.csv`): thêm xu hướng – IF PR-AUC 0.061 →
-0.070, AE 0.089 → 0.095; kịch bản 2 vẫn khó với IF (7–9/25), AE tốt hơn (16–19/25).
-
-- **Đã sửa rò nhãn**: bản cũ có `http_leak`/`http_keylogger` = danh sách domain lấy từ `answers/`
-  → bật ở 68+10 ngày insider và **0** ngày bình thường. Thay bằng **độ hiếm domain** (tỉ lệ nhân
-  viên từng vào, tính nhân quả) + danh mục URL chọn theo tên (trang tuyển dụng, đối thủ). Không cần
-  danh sách mà kịch bản 1 (wikileaks) vẫn bắt 21/22: wikileaks và trang keylogger tự nổi lên vì
-  < 1% nhân viên từng vào.
-- Kịch bản 2 (lấy dữ liệu dần dần nhiều tuần) vẫn khó: 9/25. Đã thử làm mượt điểm 7 ngày → **kém
-  hơn trên val** (mất các đột biến 1 ngày của KB1, KB3) nên không dùng.
-- AE trên test tốt hơn IF, nhưng val chọn IF (val chỉ có 24 insider, chênh lệch ~1.5 độ lệch chuẩn)
-  → giữ nguyên lựa chọn, không chọn lại theo test.
 
 ### LANL (test ngày 20–29: 34 user-ngày red team, 26 tài khoản)
 
@@ -174,9 +136,8 @@ chỉ còn 3 → 4 tài khoản: cải thiện thật nhưng khiêm tốn; Lớp
 
 - **Đánh giá trên dữ liệu thật sự chưa nhìn** quan trọng hơn mọi tinh chỉnh: LANL từ ROC 0.91 →
   0.72 khi đổi sang ngày 20–29.
-- **Rò nhãn rất dễ xảy ra**: danh sách domain "đáng ngờ" lấy từ file nhãn làm kết quả đẹp giả.
+- **Rò nhãn rất dễ xảy ra**: không lấy danh sách máy/tài khoản đáng ngờ từ file nhãn để làm feature.
 - **Gộp nhiều mô hình không phải lúc nào cũng tốt**: ensemble cũ thua cả 1 feature đơn
   (`new_src_max_fanin`). ECOD (không tham số, giải thích được từng feature) tốt nhất trên LANL.
 - UEBA dựa trên "mới so với lịch sử" dễ bị **đầu độc baseline** khi kẻ tấn công ở lâu trong mạng.
-- Thêm "độ lệch so với thói quen của chính user" (self z-score) tăng PR-AUC của AE trên CERT ~2 lần.
 - Làm mượt tỉ lệ (Bayesian smoothing) loại báo động giả từ tài khoản chỉ có 1–2 sự kiện.

@@ -16,7 +16,7 @@ from elasticsearch import helpers
 
 from soc.config import INDEX, STATE_DIR, es_client
 from soc.risk.incidents import LANL_BASE
-from soc.rules.datasets import cert_events, lanl_day
+from soc.rules.datasets import lanl_day
 
 MAX_PER_ENTITY_DAY = 20_000
 
@@ -35,13 +35,9 @@ def load_state(ds):
 
 def _event_docs(df: pd.DataFrame, index: str, ds: str):
     df = df.copy()
-    if ds == "lanl":
-        df["@timestamp"] = (pd.Timestamp(LANL_BASE) + pd.to_timedelta(df["@timestamp"], unit="s")) \
-            .dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        df = df.rename(columns={"is_redteam": "label.redteam"})
-    else:
-        df["@timestamp"] = pd.to_datetime(df["@timestamp"], unit="s").dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        df = df.rename(columns={"is_malicious": "label.malicious"})
+    df["@timestamp"] = (pd.Timestamp(LANL_BASE) + pd.to_timedelta(df["@timestamp"], unit="s")) \
+        .dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    df = df.rename(columns={"is_redteam": "label.redteam"})
     for c in df.columns:
         if isinstance(df[c].dtype, pd.CategoricalDtype):
             df[c] = df[c].astype(str)
@@ -77,33 +73,14 @@ def lanl_events(incidents, max_per=MAX_PER_ENTITY_DAY, before=1):
         yield from _event_docs(sub.sort_values("@timestamp"), INDEX["events_lanl"], "lanl")
 
 
-def cert_event_docs(incidents, ev=None, after=1):
-    """Sự kiện của nhân viên trong incident, [ngày đầu − 1, ngày cuối + after]."""
-    ev = ev or cert_events()
-    spans = [(i["entity"], pd.Timestamp(i["day_first"]) - pd.Timedelta(days=1),
-              pd.Timestamp(i["day_last"]) + pd.Timedelta(days=after)) for i in incidents]
-    users = {u for u, _, _ in spans}
-    for svc, df in ev.items():
-        df = df[df["user.name"].isin(users)].copy()
-        t = pd.to_datetime(df["@timestamp"], unit="s")
-        keep = np.zeros(len(df), dtype=bool)
-        for u, a, b in spans:
-            keep |= ((df["user.name"] == u) & (t >= a) & (t <= b)).values
-        df = df[keep]
-        df["event.dataset"] = f"cert.{svc}"
-        df["event.id"] = [f"cert-{svc}-{i}" for i in df.index]
-        print(f"  CERT {svc}: {len(df):,} events", flush=True)
-        yield from _event_docs(df, INDEX["events_cert"], "cert")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-events", action="store_true")
-    ap.add_argument("--dataset", choices=["lanl", "cert", "all"], default="all")
+    ap.add_argument("--dataset", choices=["lanl", "all"], default="all")
     ap.add_argument("--events-only", action="store_true", help="chỉ nạp lại sự kiện")
     a = ap.parse_args()
     es = es_client()
-    for ds in (["lanl", "cert"] if a.dataset == "all" else [a.dataset]):
+    for ds in ("lanl",):
         # xoá bản cũ (kể cả trạng thái replay) để không sót incident/cảnh báo đã đổi ID
         targets = [] if a.skip_events else [(INDEX[f"events_{ds}"], {"match_all": {}})]
         if not a.events_only:
@@ -120,11 +97,10 @@ def main():
             m, _ = helpers.bulk(es, _docs(INDEX["incidents"], inc, "incident_id"), chunk_size=500)
             print(f"[{ds}] loaded {n} detections, {m} incidents")
             # dữ liệu đầy đủ → đồng hồ demo replay của bộ này không còn ý nghĩa
-            for clock in (("replay_clock.json", "replay_clock_live.json") if ds == "lanl"
-                          else ("replay_clock_cert.json",)):
+            for clock in ("replay_clock.json", "replay_clock_live.json"):
                 (STATE_DIR / clock).unlink(missing_ok=True)
         if not a.skip_events:
-            gen = lanl_events(inc) if ds == "lanl" else cert_event_docs(inc)
+            gen = lanl_events(inc)
             k, _ = helpers.bulk(es.options(request_timeout=120), gen, chunk_size=5000)
             print(f"[{ds}] loaded {k:,} events")
     es.indices.refresh(index="soc-*")

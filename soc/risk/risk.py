@@ -8,11 +8,11 @@ theo máy). Rủi ro suy giảm theo thời gian:
 Analyst xem K thực thể rủi ro cao nhất mỗi ngày → incident. Nhờ cộng dồn, hành vi "êm nhưng kéo
 dài" (nhiều phát hiện nhỏ liên tiếp) vẫn nổi lên; nhiều luật cùng chỉ vào 1 user cũng vậy.
 
-Tham số (decay, ml_weight, ml_floor) chọn trên VALIDATION theo số tài khoản/insider bắt được
+Tham số (decay, ml_weight, ml_floor) chọn trên VALIDATION theo số tài khoản bị chiếm bắt được
 với ngân sách K; test chỉ để báo cáo. So sánh: chỉ luật / chỉ ML / luật + ML.
 
 Chạy:  python -m soc.risk.risk
-Kết quả: <STATE_DIR>/risk_{lanl,cert}.parquet, <STATE_DIR>/incidents_{lanl,cert}.parquet,
+Kết quả: <STATE_DIR>/risk_lanl.parquet, <STATE_DIR>/risk_params_lanl.json,
          soc/reports/risk_eval.csv
 """
 import argparse
@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from soc.config import PROCESSED_DIR, SOC_REPORTS, STATE_DIR
-from soc.rules.run_rules import LANL_SPLITS, cert_split
+from soc.rules.run_rules import LANL_SPLITS
 
 LEVEL_W = {"informational": 0, "low": 10, "medium": 20, "high": 40, "critical": 80}
 # LANL: 2 hàng đợi – tài khoản (theo rủi ro) + máy bàn đạp (theo mức bất ngờ gốc của ML mức máy).
@@ -67,7 +67,7 @@ def rule_fidelity(rules: pd.DataFrame, train_days: list) -> pd.Series:
     rate = tr.groupby("detector").size() / max(len(train_days), 1)
     rate = rate.reindex(rules["detector"].unique()).fillna(0)
     return np.clip(np.sqrt(1 / np.maximum(rate, 1 / 16)), 0.2, 4.0)
-BUDGET = {"lanl": 25, "cert": 5}
+BUDGET = {"lanl": 25}
 
 
 # ---------------------------------------------------------------- gom phát hiện
@@ -96,21 +96,16 @@ def rule_detections(ds: str, src=None) -> pd.DataFrame:
 
 
 def ml_detections(ds: str) -> pd.DataFrame:
-    if ds == "lanl":
-        s = pd.read_parquet(PROCESSED_DIR / "lanl_scores.parquet",
-                            columns=["src_user", "day", "alert_score", "top_reasons"])
-        s = s.rename(columns={"src_user": "entity"})
-    else:
-        s = pd.read_parquet(PROCESSED_DIR / "cert_scores.parquet",
-                            columns=["user", "date", "alert_score", "top_reasons"])
-        s = s.rename(columns={"user": "entity", "date": "day"})
+    s = pd.read_parquet(PROCESSED_DIR / "lanl_scores.parquet",
+                        columns=["src_user", "day", "alert_score", "top_reasons"])
+    s = s.rename(columns={"src_user": "entity"})
     s = s.dropna(subset=["alert_score"])
     out = pd.DataFrame({"entity": s["entity"].astype(str).values, "day": s["day"].values,
                         "source": "ml", "detector": f"ml_{ds}", "title": "Bất thường hành vi (ML)",
                         "score": s["alert_score"].values, "top_reasons": s["top_reasons"].values,
                         "users": [[u] for u in s["entity"].astype(str)]})
     host_path = PROCESSED_DIR / "lanl_host_scores.parquet"
-    if ds == "lanl" and host_path.exists():
+    if host_path.exists():
         # ML mức máy (ml/src/lanl_hosts.py): máy bàn đạp – nhiều tài khoản đăng nhập NTLM từ máy
         # mà với họ là lạ. Thực thể = máy, kèm danh sách tài khoản liên quan.
         h = pd.read_parquet(host_path, columns=["host", "day", "host_score", "scope_user_list",
@@ -179,21 +174,12 @@ def evaluate(risk: pd.DataFrame, det: pd.DataFrame, truth: set, days: list, k: i
 
 
 def truth_and_splits(ds: str):
-    if ds == "lanl":
-        f = pd.read_parquet(PROCESSED_DIR / "lanl_user_day_features.parquet",
-                            columns=["src_user", "day", "is_redteam"])
-        truth = set(zip(f.loc[f["is_redteam"], "src_user"], f.loc[f["is_redteam"], "day"]))
-        from features import available_days
-        splits = {s: list(d) for s, d in LANL_SPLITS.items()}
-        days = available_days()                       # gồm cả ngày "live" (nếu đã tải)
-    else:
-        f = pd.read_parquet(PROCESSED_DIR / "cert_user_day_features.parquet",
-                            columns=["user", "date", "is_malicious"])
-        truth = set(zip(f.loc[f["is_malicious"], "user"], f.loc[f["is_malicious"], "date"]))
-        dates = pd.Series(sorted(f["date"].unique()))
-        sp = cert_split(dates)
-        splits = {s: list(dates[sp == s]) for s in ("train", "val", "test")}
-        days = list(dates)
+    f = pd.read_parquet(PROCESSED_DIR / "lanl_user_day_features.parquet",
+                        columns=["src_user", "day", "is_redteam"])
+    truth = set(zip(f.loc[f["is_redteam"], "src_user"], f.loc[f["is_redteam"], "day"]))
+    from features import available_days
+    splits = {s: list(d) for s, d in LANL_SPLITS.items()}
+    days = available_days()                       # gồm cả ngày "live" (nếu đã tải)
     return truth, splits, days
 
 
@@ -240,10 +226,10 @@ def run(ds: str) -> list[dict]:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", choices=["lanl", "cert", "all"], default="all")
+    ap.add_argument("--dataset", choices=["lanl", "all"], default="all")
     a = ap.parse_args()
     rows = []
-    for ds in (["lanl", "cert"] if a.dataset == "all" else [a.dataset]):
+    for ds in ("lanl",):
         print(f"[{ds}]", flush=True)
         rows += run(ds)
     res = pd.DataFrame(rows)

@@ -37,18 +37,14 @@ def mitre_obj(tid: str | None) -> dict | None:
             "technique_name": t["full_name"]}
 
 
-def ts(ds: str, seconds_or_date) -> str:
-    if ds == "lanl":
-        dt = LANL_BASE + timedelta(seconds=int(seconds_or_date))
-    elif isinstance(seconds_or_date, (int, np.integer, float, np.floating)):   # epoch giây
-        dt = datetime.fromtimestamp(int(seconds_or_date), tz=timezone.utc)
-    else:
-        dt = pd.Timestamp(seconds_or_date).to_pydatetime().replace(tzinfo=timezone.utc)
+def ts(ds: str, seconds) -> str:
+    """Giây LANL (ẩn danh, tính từ 1) → thời gian ISO theo mốc giả định LANL_BASE."""
+    dt = LANL_BASE + timedelta(seconds=int(seconds))
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def day_ts(ds: str, day) -> str:
-    return ts(ds, int(day) * 86400) if ds == "lanl" else ts(ds, day)
+    return ts(ds, int(day) * 86400)
 
 
 def _id(*parts) -> str:
@@ -94,7 +90,7 @@ def baseline(s: pd.DataFrame, rows: pd.DataFrame, ucol: str, dcol: str, cols: li
 def rule_alerts(ds: str, days: set, src=None) -> list[dict]:
     titles = rule_titles()
     al = pd.read_parquet(src or STATE_DIR / f"rule_alerts_{ds}.parquet")
-    dcol = "day" if ds == "lanl" else "date"
+    dcol = "day"
     al = al[al[dcol].isin(days)]
     out = []
     for r in al.to_dict("records"):
@@ -164,9 +160,8 @@ def ml_alerts(ds: str, days: set) -> list[dict]:
     """Cảnh báo ML của các ngày `days`. Không phụ thuộc quyết định của analyst → tính MỘT lần cho mọi
     ngày rồi cache (tự tính lại khi file điểm ML thay đổi); demo replay chỉ lọc theo ngày."""
     import pickle
-    srcs = [PROCESSED_DIR / f"{ds}_scores.parquet"] + (
-        [PROCESSED_DIR / "lanl_host_scores.parquet", PROCESSED_DIR / "lanl_user_day_features.parquet"]
-        if ds == "lanl" else [])
+    srcs = [PROCESSED_DIR / f"{ds}_scores.parquet", PROCESSED_DIR / "lanl_host_scores.parquet",
+            PROCESSED_DIR / "lanl_user_day_features.parquet"]
     key = [(str(s), s.stat().st_mtime) for s in srcs if s.exists()]
     cache = STATE_DIR / f"ml_alerts_cache_{ds}.pkl"
     data = None
@@ -175,35 +170,26 @@ def ml_alerts(ds: str, days: set) -> list[dict]:
         if data.get("key") != key:
             data = None
     if data is None:
-        dcol = "day" if ds == "lanl" else "date"
-        every = set(pd.read_parquet(srcs[0], columns=[dcol])[dcol].unique())
+        every = set(pd.read_parquet(srcs[0], columns=["day"])["day"].unique())
         data = {"key": key, "alerts": _ml_alerts(ds, every)}
         cache.write_bytes(pickle.dumps(data))
-    norm = (lambda d: d) if ds == "lanl" else pd.Timestamp
-    want = {norm(d) for d in days}
-    return [dict(a) for a in data["alerts"] if norm(a["day"]) in want]
+    return [dict(a) for a in data["alerts"] if a["day"] in days]
 
 
 def _ml_alerts(ds: str, days: set) -> list[dict]:
     import sys
     sys.path.insert(0, str(Path(__file__).parents[2] / "ml" / "src"))
-    if ds == "lanl":
-        from export_alerts import ALERT_FEATURES, map_mitre
-        mapping = json.loads((Path(__file__).parents[2] / "ml" / "src" / "mitre_mapping.json")
-                             .read_text(encoding="utf-8"))
-        full = pd.read_parquet(PROCESSED_DIR / "lanl_scores.parquet")
-        s = full[full["day"].isin(days) & (full["alert_score"] >= 0.99)]
-        ucol, dcol, label = "src_user", "day", "is_redteam"
-    else:
-        from cert_pipeline import STAT_COLS as ALERT_FEATURES, cert_mitre
-        full = pd.read_parquet(PROCESSED_DIR / "cert_scores.parquet")
-        s = full[full["date"].isin(days) & (full["alert_score"] >= 0.995)]
-        ucol, dcol, label = "user", "date", "is_malicious"
+    from export_alerts import ALERT_FEATURES, map_mitre
+    mapping = json.loads((Path(__file__).parents[2] / "ml" / "src" / "mitre_mapping.json")
+                         .read_text(encoding="utf-8"))
+    full = pd.read_parquet(PROCESSED_DIR / "lanl_scores.parquet")
+    s = full[full["day"].isin(days) & (full["alert_score"] >= 0.99)]
+    ucol, dcol, label = "src_user", "day", "is_redteam"
     base = baseline(full, s, ucol, dcol, list(ALERT_FEATURES))
     out = []
     for r, b in zip(s.to_dict("records"), base):
         reasons = _lst(r.get("top_reasons"))
-        tid = (map_mitre(reasons, mapping) if ds == "lanl" else cert_mitre(reasons))["technique_id"]
+        tid = map_mitre(reasons, mapping)["technique_id"]
         score = float(r["alert_score"])
         out.append({
             "alert_id": f"{ds}-m-{_id(r[ucol], r[dcol])}",
@@ -216,12 +202,10 @@ def _ml_alerts(ds: str, days: set) -> list[dict]:
             "mitre": mitre_obj(tid), "mitre_ids": [tid] if tid else [], "dataset": ds,
             "day": r[dcol],
             "features": {**{c: round(float(r[c]), 4) for c in ALERT_FEATURES if c in r},
-                         "top_reasons": reasons, "baseline": b,
-                         **({"role": r["role"]} if "role" in r else {})},
+                         "top_reasons": reasons, "baseline": b},
             "ground_truth": bool(r[label]),
         })
-    if ds == "lanl":
-        out += host_alerts(ds, days)
+    out += host_alerts(ds, days)
     return out
 
 
@@ -344,7 +328,7 @@ def main():
     ap.add_argument("--splits", nargs="+", default=["test"])
     a = ap.parse_args()
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    for ds in ("lanl", "cert"):
+    for ds in ("lanl",):
         truth, splits, _ = truth_and_splits(ds)
         days = sorted(d for s in a.splits for d in splits[s])
         alerts = rule_alerts(ds, set(days)) + ml_alerts(ds, set(days))

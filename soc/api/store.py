@@ -95,14 +95,14 @@ def dashboard() -> dict:
                                                                "calendar_interval": "day"},
                                             "aggs": {"src": {"terms": {"field": "source"}}}}}},
         "by_rule": {"terms": {"field": "rule_id", "size": 30, "missing": "ml"}},
-        # heatmap giai đoạn ATT&CK × thời gian (LANL theo ngày, CERT theo tuần – 9 tháng)
+        # heatmap giai đoạn ATT&CK × ngày
         **{f"heat_{ds}": {"filter": {"term": {"dataset": ds}}, "aggs": {"t": {"date_histogram": {
             "field": "timestamp", "calendar_interval": iv},
             "aggs": {"tac": {"terms": {"field": "mitre.tactic", "size": 20}}}}}}
-           for ds, iv in (("lanl", "day"), ("cert", "week"))},
+           for ds, iv in (("lanl", "day"),)},
     })
     heat = {}
-    for ds in ("lanl", "cert"):
+    for ds in ("lanl",):
         cols = al["aggregations"][f"heat_{ds}"]["t"]["buckets"]
         cells = {}                                    # giai đoạn → {cột thời gian: số cảnh báo}
         for c in cols:
@@ -152,7 +152,7 @@ def soc_ops() -> dict:
 
 # ---------------------------------------------------------------- sự kiện (bằng chứng)
 def _events_index(dataset):
-    return INDEX["events_lanl"] if dataset == "lanl" else INDEX["events_cert"]
+    return INDEX["events_lanl"]
 
 
 def _entity_query(dataset, entity, start=None, end=None):
@@ -167,20 +167,9 @@ def _entity_query(dataset, entity, start=None, end=None):
 
 def event_summary(dataset: str, entity: str, start=None, end=None) -> dict:
     """Thống kê sự kiện của thực thể – bằng chứng cô đọng cho analyst."""
-    if dataset == "lanl":
-        aggs = {f: {"terms": {"field": f, "size": 15}} for f in
-                ("destination.host", "source.host", "user.name", "auth.type", "logon.type",
-                 "event.outcome", "event.action")}
-    else:
-        aggs = {f: {"terms": {"field": f, "size": 15}} for f in
-                ("event.dataset", "host.name", "url.domain", "url.category", "file.extension",
-                 "event.action")}
-        aggs["offhours"] = {"filter": {"term": {"event.offhours": True}}}
-        aggs["rare_domains"] = {"filter": {"range": {"url.org_popularity": {"lt": 0.01}}},
-                                "aggs": {"d": {"terms": {"field": "url.domain", "size": 15}}}}
-        aggs["external_email_attach"] = {"filter": {"bool": {"filter": [
-            {"range": {"email.external_recipients": {"gte": 1}}},
-            {"range": {"email.attachments": {"gte": 1}}}]}}}
+    aggs = {f: {"terms": {"field": f, "size": 15}} for f in
+            ("destination.host", "source.host", "user.name", "auth.type", "logon.type",
+             "event.outcome", "event.action")}
     aggs["per_hour"] = {"date_histogram": {"field": "@timestamp", "fixed_interval": "1h",
                                            "min_doc_count": 1}}
     r = es().search(index=_events_index(dataset), query=_entity_query(dataset, entity, start, end),

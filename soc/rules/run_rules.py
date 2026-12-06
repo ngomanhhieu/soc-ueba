@@ -1,14 +1,13 @@
-"""Chạy luật Sigma trên LANL / CERT, dò ngưỡng (không nhãn) và đánh giá từng luật.
+"""Chạy luật Sigma trên LANL, dò ngưỡng (không nhãn) và đánh giá từng luật.
 
   python -m soc.rules.run_rules tune      # dò ngưỡng trên giai đoạn TRAIN chỉ theo lưu lượng
   python -m soc.rules.run_rules run       # chạy luật với ngưỡng đã chọn → cảnh báo + đánh giá
 
 Ngưỡng: với mỗi luật tương quan có ngưỡng số, chọn giá trị NHỎ NHẤT mà số cảnh báo trung bình
 mỗi ngày trên giai đoạn train ≤ --budget (mặc định 3/ngày/luật). Không nhìn nhãn → không rò rỉ.
-Chia giai đoạn giống phần ML: LANL train 1–7 | val 8–19 | test 20–29;
-CERT train [warm-up 30 ngày, 2010-07-01) | val [2010-07-01, 2010-09-01) | test từ 2010-09-01.
+Chia giai đoạn giống phần ML: train ngày 1–7 | val 8–19 | test 20–29.
 
-Kết quả: <STATE_DIR>/rule_alerts_{lanl,cert}.parquet, soc/reports/rules_eval.csv,
+Kết quả: <STATE_DIR>/rule_alerts_lanl.parquet, soc/reports/rules_eval.csv,
          soc/rules/thresholds.json
 """
 import argparse
@@ -20,14 +19,13 @@ import numpy as np
 import pandas as pd
 
 from soc.config import PROCESSED_DIR, SOC_REPORTS, STATE_DIR
-from soc.rules.datasets import cert_events, lanl_day
+from soc.rules.datasets import lanl_day
 from soc.rules.sigma_engine import RuleSet, load_rules
 
 RULE_DIR = Path(__file__).parent / "sigma"
 THRESH_PATH = Path(__file__).parent / "thresholds.json"
 LANL_SPLITS = {"train": range(1, 8), "val": range(8, 20), "test": range(20, 30)}
 LANL_LIVE = range(30, 58)   # ngày mới sau test (không có nhãn red team) – demo "New days"
-CERT_VAL, CERT_TEST, CERT_WARMUP = "2010-07-01", "2010-09-01", 30
 FLOORS = {"event_count": 2, "value_count": 2}
 CANDIDATES = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500,
               1000]
@@ -82,42 +80,14 @@ def run_lanl(days, tune=None, workers=2) -> pd.DataFrame:
     return pd.concat([p for p in parts if len(p)], ignore_index=True)
 
 
-# ---------------------------------------------------------------- CERT
-def cert_labels() -> set:
-    f = pd.read_parquet(PROCESSED_DIR / "cert_user_day_features.parquet",
-                        columns=["user", "date", "is_malicious"])
-    f = f[f["is_malicious"]]
-    return set(zip(f["user"].astype(str), f["date"].values.astype("datetime64[D]")))
-
-
-def run_cert(tune=None) -> pd.DataFrame:
-    ev = cert_events()
-    mal = cert_labels()
-    for df in ev.values():   # nhãn theo (user, ngày) – chỉ để đếm khi đánh giá
-        day = df["@timestamp"].values.astype("datetime64[s]").astype("datetime64[D]")
-        df["is_malicious"] = [(u, d) in mal for u, d in zip(df["user.name"].astype(str), day)]
-    rs = ruleset(label_col="is_malicious", tune=tune).for_logsource("cert")
-    al = rs.run(ev)
-    al["date"] = pd.to_datetime(al["window_start"], unit="s").dt.floor("D")
-    return al
-
-
-def cert_split(dates: pd.Series) -> np.ndarray:
-    start = dates.min() + pd.Timedelta(days=CERT_WARMUP)
-    return np.select([dates < start, dates < pd.Timestamp(CERT_VAL), dates < pd.Timestamp(CERT_TEST)],
-                     ["warmup", "train", "val"], "test")
-
-
 # ---------------------------------------------------------------- dò ngưỡng
 def tune(budget: float, workers: int):
     rules = {r.id: r for r in load_rules(RULE_DIR) if r.is_correlation
              and r.raw["correlation"]["type"] in FLOORS}
     out = {}
     lanl = run_lanl(list(LANL_SPLITS["train"]), tune={"gte": 2}, workers=workers)
-    cert = run_cert(tune={"gte": 2})
-    cert = cert[cert_split(cert["date"]) == "train"]
-    n_days = {"lanl": len(LANL_SPLITS["train"]), "cert": cert["date"].nunique()}
-    for ds, al in (("lanl", lanl), ("cert", cert)):
+    n_days = {"lanl": len(LANL_SPLITS["train"])}
+    for ds, al in (("lanl", lanl),):
         for rid, g in al.groupby("rule_id"):
             if rid not in rules:
                 continue
@@ -181,7 +151,7 @@ def main():
     ap.add_argument("cmd", choices=["tune", "run"])
     ap.add_argument("--budget", type=float, default=3.0, help="cảnh báo/ngày/luật ở train")
     ap.add_argument("--workers", type=int, default=2)
-    ap.add_argument("--dataset", choices=["lanl", "cert", "all"], default="all")
+    ap.add_argument("--dataset", choices=["lanl", "all"], default="all")
     ap.add_argument("--new-days-only", action="store_true",
                     help="LANL: chỉ chạy các ngày chưa có trong kết quả cũ rồi nối vào")
     a = ap.parse_args()
@@ -207,16 +177,6 @@ def main():
         rows += [dict(r, dataset="lanl") for r in evaluate(
             lanl, truth, lambda x: x["day"].map(split_day).values,
             {s: len(d) for s, d in LANL_SPLITS.items()})]
-    if a.dataset in ("cert", "all"):
-        cert = run_cert()
-        cert.to_parquet(STATE_DIR / "rule_alerts_cert.parquet", index=False)
-        f = pd.read_parquet(PROCESSED_DIR / "cert_user_day_features.parquet",
-                            columns=["user", "date", "is_malicious"])
-        sp = pd.Series(cert_split(f["date"]), index=f.index)
-        truth = {(u, d, s) for u, d, s, m in zip(f["user"], f["date"], sp, f["is_malicious"]) if m}
-        n_days = f.assign(split=sp).groupby("split")["date"].nunique().to_dict()
-        rows += [dict(r, dataset="cert") for r in evaluate(
-            cert, truth, lambda x: cert_split(x["date"]), n_days)]
     res = pd.DataFrame(rows)
     out = SOC_REPORTS / f"rules_eval_{a.dataset}.csv"
     res.to_csv(out, index=False)

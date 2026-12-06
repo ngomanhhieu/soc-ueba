@@ -13,7 +13,6 @@ VIEWS = [
     ("soc-alerts", INDEX["alerts"], "timestamp", "SOC – Cảnh báo (luật + ML)"),
     ("soc-incidents", INDEX["incidents"], "opened_at", "SOC – Incident"),
     ("soc-events-lanl", INDEX["events_lanl"], "@timestamp", "SOC – Sự kiện xác thực (LANL)"),
-    ("soc-events-cert", INDEX["events_cert"], "@timestamp", "SOC – Sự kiện insider (CERT)"),
     ("soc-audit", INDEX["audit"], "@timestamp", "SOC – Nhật ký kiểm toán"),
 ]
 

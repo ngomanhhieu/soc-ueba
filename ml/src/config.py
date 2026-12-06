@@ -21,7 +21,6 @@ LANL_AUTH_GZ = LANL_RAW / "auth.txt.gz"
 LANL_REDTEAM_GZ = LANL_RAW / "redteam.txt.gz"
 LANL_EVENTS_DIR = DATA_DIR / "lanl_events"      # parquet theo ngày (sự kiện thô đã lọc)
 LANL_DAILY_DIR = DATA_DIR / "lanl_daily"        # tổng hợp theo ngày (features.py giai đoạn 1)
-CERT_RAW = DATA_DIR / "cert"
 
 PROCESSED_DIR = ML_DIR / "data" / "processed"   # feature table (nhỏ)
 MODELS_DIR = ML_DIR / "models"
