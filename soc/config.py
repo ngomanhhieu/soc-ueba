@@ -49,7 +49,6 @@ INDEX = {
     "alerts": "soc-alerts",           # cảnh báo từ luật + ML (schema/alert.schema.json)
     "incidents": "soc-incidents",     # incident = gom cảnh báo theo thực thể (risk)
     "events_lanl": "soc-events-lanl",  # sự kiện xác thực (phục vụ điều tra)
-    "events_cert": "soc-events-cert",
     "ioc": "soc-ioc",                 # IOC do analyst xác nhận
     "audit": "soc-audit",             # nhật ký kiểm toán (ai làm gì, agent gọi tool gì)
 }

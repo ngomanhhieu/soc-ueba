@@ -84,18 +84,14 @@ def main():
         s, _, _ = req(a, f"/incidents/{ids[0]}/approve",
                       {"idx": 0, "decision": "approve", "csrf": csrf_of(html)})
         ok &= check("analyst KHÔNG duyệt được hành động playbook (403)", s == 403)
-    _, html, _ = req(a, "/incidents?dataset=cert")
-    ids = re.findall(r'href="/incidents/(INC-CERT-[0-9a-f]+)"', html)
-    s, html, _ = req(a, f"/incidents/{ids[0]}") if ids else (0, "", {})
-    ok &= check("incident CERT: playbook + dòng thời gian nội gián",
-                s == 200 and "PB-CERT" in html and "Exfiltration" in html and "Attack story" in html)
     s, _, _ = req(a, "/replay")
     ok &= check("analyst KHÔNG vào được demo replay (403)", s == 403)
     lead = session()
     login(lead, "lead1", os.environ["SOC_DEMO_LEAD1_PASSWORD"])
     s, html, _ = req(lead, "/replay")
-    ok &= check("lead: trang replay có cả LANL và CERT",
-                s == 200 and "LANL – stolen accounts" in html and "CERT – insider threat" in html)
+    ok &= check("lead: trang replay có LANL (test + ngày mới)",
+                s == 200 and "LANL – stolen accounts" in html and "LANL – new days" in html
+                and "CERT" not in html)
 
     # Thử khoá trên tài khoản TẠM (không khoá nhầm tài khoản demo thật), xoá khi xong
     tmp_user, tmp_pw = f"smoke_{secrets.token_hex(3)}", secrets.token_urlsafe(16)

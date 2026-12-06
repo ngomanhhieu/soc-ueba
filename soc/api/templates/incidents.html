@@ -16,7 +16,7 @@
 <div class="filters">
   <div class="seg">{{ opt('status', '', 'All') }}{{ opt('status', 'new', 'New') }}{{ opt('status', 'investigating', 'Investigating') }}{{ opt('status', 'closed', 'Closed') }}</div>
   <div class="seg">{{ opt('severity', '', 'Any severity') }}{{ opt('severity', 'critical', 'Critical') }}{{ opt('severity', 'high', 'High') }}{{ opt('severity', 'medium', 'Medium') }}</div>
-  <div class="seg">{{ opt('dataset', '', 'Both datasets') }}{{ opt('dataset', 'lanl', 'LANL sign-ins') }}{{ opt('dataset', 'cert', 'CERT insider') }}</div>
+  
   <form class="search" method="get">
     {% for k in ('status', 'severity', 'dataset') %}{% if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endif %}{% endfor %}
     <input name="q" value="{{ f.q }}" placeholder="Search user, host, T1078, INC-…" maxlength="100">

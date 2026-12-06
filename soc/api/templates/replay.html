@@ -11,7 +11,7 @@
 <span class="tag" id="rp-state">{{ 'Running: ' ~ st.action if st.running else ('Idle' if st.exit_code in (none, 0) else 'Failed (code ' ~ st.exit_code ~ ')') }}</span>
 </div>
 <div class="replay">
-{% for ds, name, step, span in (('lanl', 'LANL – stolen accounts', 'Next day →', 'test days 20–29 · red-team attack inside'), ('live', 'LANL – new days', 'Next day →', 'days 30–57 · never seen by the models, no attack labels'), ('cert', 'CERT – insider threat', 'Next 7 days →', 'test Sep 2010 – May 2011')) %}
+{% for ds, name, step, span in (('lanl', 'LANL – stolen accounts', 'Next day →', 'test days 20–29 · red-team attack inside'), ('live', 'LANL – new days', 'Next day →', 'days 30–57 · never seen by the models, no attack labels')) %}
   <div class="panel">
     <h2>{{ name }}</h2>
     <p class="sub">{{ span }} · processed up to</p>

@@ -3,39 +3,33 @@
 Mỗi lần `next` xử lý 1 ngày mới như hệ thống thật:
   LANL (ngày 20–29): chạy luật Sigma của ngày đó với danh sách IOC HIỆN TẠI (lead duyệt trên web
         → ioc.json) – thấy được vòng phản hồi IOC.
-  CERT (09/2010 – 05/2011): luật CERT không phụ thuộc IOC và đã tính nhân quả (chỉ dùng các ngày
-        trước) → lấy cảnh báo luật + ML của ngày đó.
   Rồi: tính lại rủi ro tới ngày đó, dựng/cập nhật incident, chạy playbook (chuỗi tấn công / dòng
   thời gian), nạp cảnh báo, incident, sự kiện của ngày vào Elasticsearch.
 Incident đã có giữ nguyên phần analyst/lead đã làm (verdict, actions, status); playbook chạy lại.
 
-  python -m soc.replay reset [--dataset lanl|cert]       # xoá dữ liệu bộ đó trên ES, đặt đồng hồ
+  python -m soc.replay reset [--dataset lanl|live]       # xoá dữ liệu LANL trên ES, đặt đồng hồ
   python -m soc.replay next  [--dataset ...] [--days N]  # chạy tiếp N ngày
   python -m soc.replay status
 """
 import argparse
 import json
 from datetime import datetime, timezone
-from functools import lru_cache
 
 import pandas as pd
 from elasticsearch import helpers
 
 from soc.config import INDEX, STATE_DIR, es_client
-from soc.elastic.ingest import _docs, cert_event_docs, lanl_events
+from soc.elastic.ingest import _docs, lanl_events
 from soc.playbooks.soar import enrich
 from soc.risk.incidents import GAP, _json_default, build_incidents, ml_alerts, rule_alerts
 from soc.risk.risk import combine, daily_risk, ml_detections, rule_detections, truth_and_splits
-from soc.rules.datasets import cert_events
 from soc.rules.run_rules import is_ioc_rule, lanl_ioc_rules, ruleset
 
-CLOCK = {"lanl": STATE_DIR / "replay_clock.json", "live": STATE_DIR / "replay_clock_live.json",
-         "cert": STATE_DIR / "replay_clock_cert.json"}
+CLOCK = {"lanl": STATE_DIR / "replay_clock.json", "live": STATE_DIR / "replay_clock_live.json"}
 # LANL có 2 chế độ (cùng dữ liệu "lanl" trên ES, chạy 1 chế độ mỗi lúc):
 #   lanl – giai đoạn test 20–29 (có red team → thấy bắt tấn công + vòng phản hồi IOC)
 #   live – ngày MỚI 30–57 tải thêm, chưa từng dùng khi train/thiết kế, không có nhãn red team
 LANL_MODES = {"lanl": 20, "live": 30}
-ES_DS = {"lanl": "lanl", "live": "lanl", "cert": "cert"}
 OFFLINE_RULES = STATE_DIR / "rule_alerts_lanl.parquet"   # kết quả đánh giá offline – KHÔNG ghi đè
 LIVE_RULES = STATE_DIR / "replay_rule_alerts_lanl.parquet"
 LIVE_RISK = STATE_DIR / "replay_risk_lanl.parquet"
@@ -43,23 +37,18 @@ REPLAY_EVENTS = 5000      # sự kiện gốc / thực thể / ngày nạp khi d
 KEEP = ("verdict", "verdict_by", "verdict_at", "notes", "actions", "status", "created_at")
 
 
-@lru_cache(maxsize=2)
-def test_days(ds: str) -> list:
-    return sorted(truth_and_splits(ds)[1]["test"])
-
-
 def clock(ds: str = "lanl"):
-    """Ngày cuối đã xử lý (LANL: số ngày; CERT: Timestamp); None = ES đang chứa dữ liệu đầy đủ
+    """Ngày cuối đã xử lý (số ngày LANL); None = ES đang chứa dữ liệu đầy đủ
     (chưa reset, hoặc vừa khôi phục bằng soc.elastic.ingest)."""
     p = CLOCK[ds]
     if not p.exists():
         return None
     d = json.loads(p.read_text())["day"]
-    return d if ds in LANL_MODES else pd.Timestamp(d)
+    return d
 
 
 def set_clock(ds: str, d):
-    CLOCK[ds].write_text(json.dumps({"day": d if ds in LANL_MODES else pd.Timestamp(d).strftime("%Y-%m-%d")}))
+    CLOCK[ds].write_text(json.dumps({"day": d}))
 
 
 def last_day(mode: str) -> int:
@@ -69,26 +58,27 @@ def last_day(mode: str) -> int:
 
 def reset(ds: str):
     es = es_client()
-    e = ES_DS[ds]
-    for idx in (INDEX["alerts"], INDEX["incidents"], INDEX[f"events_{e}"]):
-        es.delete_by_query(index=idx, query={"term": {"dataset": e}}
-                           if idx != INDEX[f"events_{e}"] else {"match_all": {}}, refresh=True)
-    if ds in LANL_MODES:
-        start = LANL_MODES[ds]
-        for m in LANL_MODES:                                  # 2 chế độ dùng chung dữ liệu ES
-            CLOCK[m].unlink(missing_ok=True)
-        full = pd.read_parquet(OFFLINE_RULES)
-        full[full["day"] < start].to_parquet(LIVE_RULES, index=False)   # lịch sử trước demo
-        set_clock(ds, start - 1)
-    else:
-        set_clock(ds, test_days("cert")[0] - pd.Timedelta(days=1))
+    for idx in (INDEX["alerts"], INDEX["incidents"], INDEX["events_lanl"]):
+        es.delete_by_query(index=idx, query={"term": {"dataset": "lanl"}}
+                           if idx != INDEX["events_lanl"] else {"match_all": {}}, refresh=True)
+    start = LANL_MODES[ds]
+    # IOC là máy LANL do lead duyệt chặn trong lần demo trước → xoá để vòng phản hồi bắt đầu lại sạch
+    n_ioc = es.delete_by_query(index=INDEX["ioc"], query={"match_all": {}}, refresh=True)["deleted"]
+    (STATE_DIR / "ioc.json").write_text("[]", encoding="utf-8")
+    if n_ioc:
+        print(f"IOC list cleared ({n_ioc} host(s)).")
+    for m in LANL_MODES:                                  # 2 chế độ dùng chung dữ liệu ES
+        CLOCK[m].unlink(missing_ok=True)
+    full = pd.read_parquet(OFFLINE_RULES)
+    full[full["day"] < start].to_parquet(LIVE_RULES, index=False)   # lịch sử trước demo
+    set_clock(ds, start - 1)
     print(f"Reset {ds.upper()}: clock = {fmt(ds, clock(ds))}; {ds.upper()} data removed from Elasticsearch.")
 
 
 def fmt(ds, d):
     if d is None:
         return "full data"
-    return f"day {d}" if ds in LANL_MODES else pd.Timestamp(d).strftime("%Y-%m-%d")
+    return f"day {d}"
 
 
 def old_docs(es, incidents: list) -> dict:
@@ -180,59 +170,22 @@ def step_lanl(mode: str = "lanl"):
     return True
 
 
-def step_cert(ev: dict) -> bool:
-    days = test_days("cert")
-    cur = clock("cert")
-    if cur is None:
-        print("Elasticsearch holds the full data – press Reset first")
-        return False
-    later = [x for x in days if x > cur]
-    if not later:
-        print("End of CERT test data")
-        return False
-    d = later[0]
-    es = es_client()
-    truth = truth_and_splits("cert")[0]
-    demo_days = [x for x in days if x <= d]
-    # luật CERT + điểm rủi ro đã tính nhân quả (ngày d chỉ dùng dữ liệu ≤ d) → cắt tới ngày d
-    alerts = rule_alerts("cert", set(demo_days)) + ml_alerts("cert", set(demo_days))
-    incidents = build_incidents("cert", alerts, demo_days, truth)
-    old = old_docs(es, incidents)
-    todo = split_active(incidents, old, lambda i: pd.Timestamp(i["day_last"]) == d)
-    if todo:
-        enrich("cert", todo, ev=ev)
-    since = d - pd.Timedelta(days=GAP + 1)
-    publish(es, "cert", alerts, incidents, old, lambda day: pd.Timestamp(day) >= since)
-    inc_today = [dict(i, day_first=d) for i in incidents if pd.Timestamp(i["day_last"]) == d]
-    k, _ = helpers.bulk(es.options(request_timeout=120), cert_event_docs(inc_today, ev=ev, after=0),
-                        chunk_size=5000)
-    es.indices.refresh(index="soc-*")
-    set_clock("cert", d)
-    today = [a for a in alerts if pd.Timestamp(a["day"]) == d]
-    print(f"{d:%Y-%m-%d}: {len(today)} detections today, {len(inc_today)} active incidents, "
-          f"{k:,} events loaded")
-    return True
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["reset", "next", "status"])
-    ap.add_argument("--dataset", choices=["lanl", "live", "cert"], default="lanl",
-                    help="lanl = test 20–29, live = ngày mới 30–57, cert = test CERT")
+    ap.add_argument("--dataset", choices=["lanl", "live"], default="lanl",
+                    help="lanl = test 20–29, live = ngày mới 30–57")
     ap.add_argument("--days", type=int, default=1)
     a = ap.parse_args()
     if a.cmd == "reset":
         reset(a.dataset)
     elif a.cmd == "next":
-        ev = cert_events() if a.dataset == "cert" else None   # đọc 1 lần cho cả N ngày
         for _ in range(a.days):
-            if not (step_cert(ev) if a.dataset == "cert" else step_lanl(a.dataset)):
+            if not step_lanl(a.dataset):
                 break
     else:
         print(f"Demo clock: LANL test {fmt('lanl', clock('lanl'))} (20–29) · "
-              f"LANL new days {fmt('live', clock('live'))} (30–{last_day('live')}) · "
-              f"CERT {fmt('cert', clock('cert'))} (test {fmt('cert', test_days('cert')[0])} → "
-              f"{fmt('cert', test_days('cert')[-1])})")
+              f"LANL new days {fmt('live', clock('live'))} (30–{last_day('live')})")
 
 
 if __name__ == "__main__":

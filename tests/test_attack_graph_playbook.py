@@ -68,6 +68,6 @@ def test_playbook_skips_hosts_already_on_ioc_list():
 
 
 def test_d3fend_mapping_is_validated():
-    assert action("block_usb", "PC-1", "why")["d3fend"]["id"] == "D3-IOPR"
+    assert action("block_source_host", "C1", "why")["d3fend"]["id"] == "D3-NTF"
     with pytest.raises(ValueError):
-        d3("T1052.001", "D3-AL")            # Account Locking không thuộc ánh xạ của T1052.001
+        d3("T1021", "D3-NOPE")              # id không có trong ánh xạ D3FEND của T1021

@@ -1,7 +1,7 @@
 """Chỉ số vận hành SOC.
 
 MTTD (mean time to detect) – đo trên TOÀN giai đoạn test, so với nhãn của dataset (chỉ để đánh
-giá): với mỗi kẻ tấn công thật (LANL: tài khoản bị chiếm; CERT: nhân viên nội gián), lấy ngày bắt
+giá): với mỗi kẻ tấn công thật (LANL: tài khoản bị chiếm), lấy ngày bắt
 đầu hoạt động độc hại trong test, rồi ngày đầu tiên (từ ngày đó trở đi) tài khoản nằm trong một
 incident – là thực thể, hoặc trong danh sách tài khoản của incident máy bàn đạp.
 Hệ thống xử lý theo ngày → độ trễ tính bằng ngày (0 = phát hiện ngay trong ngày bắt đầu).
@@ -20,7 +20,7 @@ from soc.config import SOC_REPORTS, STATE_DIR
 from soc.risk.risk import truth_and_splits
 
 
-def detection_delays(ds: str) -> pd.DataFrame:
+def detection_delays(ds: str = "lanl") -> pd.DataFrame:
     truth, splits, _ = truth_and_splits(ds)
     test = set(splits["test"])
     start = {}
@@ -28,17 +28,16 @@ def detection_delays(ds: str) -> pd.DataFrame:
         if d in test:
             start[u] = min(start.get(u, d), d)
     incs = json.loads((STATE_DIR / f"incidents_{ds}.json").read_text(encoding="utf-8"))
-    conv = (lambda x: x) if ds == "lanl" else pd.Timestamp
     spans = {}           # tài khoản → các khoảng [ngày đầu, ngày cuối] của incident chứa nó
     for i in incs:
         users = {i["entity"]} | set(i.get("users") or [])
         for u in users & start.keys():
-            spans.setdefault(u, []).append((conv(i["day_first"]), conv(i["day_last"])))
+            spans.setdefault(u, []).append((i["day_first"], i["day_last"]))
     rows = []
     for u, s in start.items():
         later = [max(a, s) for a, b in spans.get(u, []) if b >= s]
         det = min(later) if later else None
-        delay = None if det is None else (det - s if ds == "lanl" else (det - s).days)
+        delay = None if det is None else det - s
         rows.append({"attacker": u, "start": s, "detected": det, "delay_days": delay})
     return pd.DataFrame(rows)
 
@@ -54,7 +53,7 @@ def summarize(df: pd.DataFrame) -> dict:
 
 def main():
     out = {}
-    for ds in ("lanl", "cert"):
+    for ds in ("lanl",):
         df = detection_delays(ds)
         out[ds] = summarize(df)
         print(ds, out[ds])

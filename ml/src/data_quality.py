@@ -1,10 +1,9 @@
 """Kiểm tra chất lượng dữ liệu + EDA TRƯỚC khi train (dùng cho chương "Dữ liệu" của báo cáo).
 
-Dữ liệu thô (CERT, các file nhỏ): số dòng, id trùng, giá trị rỗng, ngày lỗi/ngoài khoảng.
-Bảng feature (CERT/LANL): thiếu dữ liệu, cột hằng (vô dụng), cặp cột tương quan rất cao,
+Bảng feature LANL: thiếu dữ liệu, cột hằng (vô dụng), cặp cột tương quan rất cao,
 tỉ lệ ngoại lai (IQR), phân bố nhãn theo thời gian, so sánh bình thường vs độc hại.
 
-Chạy:  python src/data_quality.py cert   |   python src/data_quality.py lanl
+Chạy:  python src/data_quality.py [lanl]
 Kết quả: reports/<ds>_data_quality.json + reports/<ds>_eda_*.png
 """
 import json
@@ -16,33 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from config import CERT_RAW, PROCESSED_DIR, REPORTS_DIR
-
-CERT_RAW_FILES = {"logon": ["id", "date", "user", "pc", "activity"],
-                  "device": ["id", "date", "user", "pc", "activity"],
-                  "file": ["id", "date", "user", "pc", "filename"],
-                  "email": ["id", "date", "user", "pc", "to", "from", "size", "attachments"]}
-
-
-def raw_checks_cert() -> dict:
-    out = {}
-    for name, cols in CERT_RAW_FILES.items():
-        df = pd.read_csv(CERT_RAW / "r4.2" / f"{name}.csv", usecols=cols, dtype=str)
-        dt = pd.to_datetime(df["date"], format="%m/%d/%Y %H:%M:%S", errors="coerce")
-        out[name] = {
-            "rows": int(len(df)),
-            "duplicate_ids": int(df["id"].duplicated().sum()),
-            "duplicate_rows_excl_id": int(df.drop(columns="id").duplicated().sum()),
-            "nulls": {c: int(v) for c, v in df.isna().sum().items() if v},
-            "bad_dates": int(dt.isna().sum()),
-            "date_min": str(dt.min()), "date_max": str(dt.max()),
-            "users": int(df["user"].nunique()),
-            "values_activity": df["activity"].value_counts().to_dict() if "activity" in df else None,
-        }
-        print(f"  {name:7s}: {out[name]['rows']:>9,} dòng, id trùng={out[name]['duplicate_ids']}, "
-              f"dòng trùng={out[name]['duplicate_rows_excl_id']}, ngày lỗi={out[name]['bad_dates']}")
-    return out
-
+from config import PROCESSED_DIR, REPORTS_DIR
 
 def feature_checks(feats: pd.DataFrame, cols, label, ds) -> dict:
     X = feats[cols].astype("float64")
@@ -105,20 +78,12 @@ def _plots(feats, X, y, compare, ds):
 
 
 def main():
-    ds = sys.argv[1] if len(sys.argv) > 1 else "cert"
+    ds = "lanl"
     report = {}
-    if ds == "cert":
-        from cert_features import FEATURE_COLS, OUT_PATH
-        print("[1] Dữ liệu thô CERT")
-        report["raw"] = raw_checks_cert()
-        feats, label = pd.read_parquet(OUT_PATH), "is_malicious"
-        report["insiders_per_scenario"] = feats[feats[label]].groupby("scenario")["user"] \
-            .nunique().to_dict()
-    else:
-        from features import FEATURE_COLS, OUT_PATH
-        feats, label = pd.read_parquet(OUT_PATH), "is_redteam"
-        report["account_types"] = feats["account_type"].value_counts().to_dict()
-        feats = feats[feats["account_type"] == "human"]
+    from features import FEATURE_COLS, OUT_PATH
+    feats, label = pd.read_parquet(OUT_PATH), "is_redteam"
+    report["account_types"] = feats["account_type"].value_counts().to_dict()
+    feats = feats[feats["account_type"] == "human"]
     print("[2] Bảng feature")
     report["features"] = feature_checks(feats, FEATURE_COLS, label, ds)
     out = REPORTS_DIR / f"{ds}_data_quality.json"

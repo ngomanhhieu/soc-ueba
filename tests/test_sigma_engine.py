@@ -26,8 +26,8 @@ def run(df, **kw):
 
 def test_rule_inventory():
     rules = load_rules(RULE_DIR)
-    assert len(rules) == 22
-    assert sum(r.is_correlation for r in rules) == 11
+    assert len(rules) == 10
+    assert sum(r.is_correlation for r in rules) == 6
     assert all(r.mitre for r in rules if r.is_correlation)      # mọi luật cảnh báo đều gắn ATT&CK
 
 

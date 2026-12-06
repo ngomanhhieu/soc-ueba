@@ -6,7 +6,7 @@ luật đó chạy được trên SIEM thật. Processing pipeline:
   * điền placeholder %ioc_hosts% bằng danh sách IOC hiện tại (ValueListPlaceholderTransformation);
   * thêm điều kiện event.dataset theo logsource service (pySigma không tự giữ "loại log");
   * dùng ngưỡng đã dò trên TRAIN (thresholds.json) thay ngưỡng mặc định trong YAML;
-  * trỏ truy vấn vào đúng index sự kiện (soc-events-lanl / soc-events-cert).
+  * trỏ truy vấn vào index sự kiện soc-events-lanl.
 
 Chạy:  python -m soc.rules.export_kibana            # → soc/rules/kibana/*.ndjson (lưu trong repo)
        python -m soc.rules.export_kibana --push     # + tạo / cập nhật luật trong Kibana
@@ -31,14 +31,12 @@ from soc.config import INDEX, KIBANA_URL
 from soc.rules.run_rules import RULE_DIR, THRESH_PATH, ioc_hosts
 
 OUT_DIR = Path(__file__).parent / "kibana"
-INDEX_OF = {"lanl": INDEX["events_lanl"], "cert": INDEX["events_cert"]}
-DATASET_OF = {("lanl", "auth"): "lanl.auth", **{("cert", s): f"cert.{s}" for s in
-                                               ("logon", "device", "file", "email", "http")}}
+INDEX_OF = {"lanl": INDEX["events_lanl"]}
+DATASET_OF = {("lanl", "auth"): "lanl.auth"}
 SEVERITY = {"informational": ("low", 21), "low": ("low", 21), "medium": ("medium", 47),
             "high": ("high", 73), "critical": ("critical", 99)}
-# Dữ liệu demo LANL nằm ở 09/2026 → nhìn lại 70 ngày để luật chạy được trên dữ liệu đã nạp;
-# CERT là năm 2010–2011 nên luật CERT được tạo nhưng để TẮT (sẽ chạy với log mới).
-LOOKBACK = {"lanl": "now-70d", "cert": "now-1d"}
+# Dữ liệu demo LANL nằm ở 09/2026 → nhìn lại 120 ngày (đủ tới giữa 01/2027) để luật chạy được trên dữ liệu đã nạp.
+LOOKBACK = {"lanl": "now-120d"}
 
 
 def pipeline() -> ProcessingPipeline:
@@ -56,7 +54,7 @@ def pipeline() -> ProcessingPipeline:
 def load(product: str) -> tuple[SigmaCollection, dict]:
     """Nạp file luật, thay ngưỡng tương quan bằng ngưỡng đã dò; trả về collection + meta theo tiêu đề."""
     th = json.loads(THRESH_PATH.read_text(encoding="utf-8")) if THRESH_PATH.exists() else {}
-    fname = "lanl_auth.yml" if product == "lanl" else "cert_insider.yml"
+    fname = "lanl_auth.yml"
     docs = [d for d in yaml.safe_load_all((RULE_DIR / fname).read_text(encoding="utf-8")) if d]
     meta = {}
     for d in docs:
@@ -69,7 +67,7 @@ def load(product: str) -> tuple[SigmaCollection, dict]:
 
 def kibana_rules() -> list[dict]:
     out = []
-    for product in ("lanl", "cert"):
+    for product in ("lanl",):
         col, meta = load(product)
         backend = ESQLBackend(processing_pipeline=pipeline())
         corr = [r for r in col.rules if type(r).__name__ == "SigmaCorrelationRule"]
@@ -84,7 +82,7 @@ def kibana_rules() -> list[dict]:
                 "language": "esql", "query": q,
                 "description": (d.get("description") or d["title"]) + " – converted from Sigma by pySigma.",
                 "severity": sev, "risk_score": score, "interval": "1h", "from": LOOKBACK[product],
-                "enabled": product == "lanl", "author": ["SOC/UEBA"], "license": "MIT",
+                "enabled": True, "author": ["SOC/UEBA"], "license": "MIT",
                 "tags": ["SOC/UEBA", "Sigma", product.upper()] + [t for t in d.get("tags", [])
                                                                 if t.startswith("attack.")],
                 "false_positives": d.get("falsepositives", []),
@@ -124,7 +122,7 @@ def main():
     a = ap.parse_args()
     rules = kibana_rules()
     OUT_DIR.mkdir(exist_ok=True)
-    for product in ("lanl", "cert"):
+    for product in ("lanl",):
         part = [r for r in rules if product.upper() in r["tags"]]
         (OUT_DIR / f"{product}_rules.ndjson").write_text(
             "\n".join(json.dumps(r, ensure_ascii=False) for r in part) + "\n", encoding="utf-8")

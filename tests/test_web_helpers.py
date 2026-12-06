@@ -6,9 +6,8 @@ from soc.api.security import MAX_FAILS, LoginThrottle, hash_password, verify_pas
 
 
 def test_reason_text_prefixes():
-    assert narrative.reason_text("usb_offhours") == "unusual after-hours USB connections"
-    assert "rising compared with" in narrative.reason_text("trend_file_n")
-    assert "last 30 days" in narrative.reason_text("w30_file_exe")
+    assert narrative.reason_text("n_dst_comp") == "unusual hosts signed in to"
+    assert narrative.reason_text("some_new_code") == "unusual some new code"
 
 
 @pytest.mark.parametrize("m, s", [(None, "—"), (12.4, "12 min"), (90, "1.5 h"), (4320, "3.0 days")])

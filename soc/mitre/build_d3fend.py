@@ -15,7 +15,7 @@ from soc.config import DATA_DIR
 API = "https://d3fend.mitre.org/api/offensive-technique/attack/{}.json"
 RAW = DATA_DIR / "mitre" / "d3fend"
 OUT = Path(__file__).parent / "d3fend_map.json"
-# Technique mà luật Sigma, ML (ml/src/mitre_mapping.json, cert_pipeline) và đồ thị tấn công gắn
+# Technique mà luật Sigma, ML (ml/src/mitre_mapping.json) và đồ thị tấn công gắn
 TECHNIQUES = ["T1018", "T1021", "T1048", "T1048.003", "T1052.001", "T1056.001", "T1078",
               "T1110", "T1110.001", "T1110.003", "T1213", "T1550.002", "T1567", "T1570"]
 

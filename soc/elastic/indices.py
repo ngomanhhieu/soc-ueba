@@ -48,14 +48,6 @@ MAPPINGS = {
         "logon.type": KW, "event.action": KW, "event.outcome": KW, "network.remote": {"type": "boolean"},
         "event.id": KW, "label.redteam": {"type": "boolean"},
     },
-    INDEX["events_cert"]: {
-        "@timestamp": DATE, "event.dataset": KW, "user.name": KW, "host.name": KW,
-        "event.action": KW, "event.offhours": {"type": "boolean"}, "event.weekend": {"type": "boolean"},
-        "file.name": KW, "file.extension": KW, "email.external_recipients": INT,
-        "email.attachments": INT, "email.size": FLOAT, "url.domain": KW,
-        "url.org_popularity": FLOAT, "url.category": KW, "http.visits": INT, "event.id": KW,
-        "label.malicious": {"type": "boolean"},
-    },
     INDEX["ioc"]: {"value": KW, "type": KW, "incident_id": KW, "created_at": DATE,
                    "created_by": KW, "reason": TEXT, "active": {"type": "boolean"}},
     INDEX["audit"]: {"@timestamp": DATE, "actor": KW, "actor_type": KW, "action": KW,
@@ -79,7 +71,7 @@ def create_indices(es, recreate=False):
 def create_app_user(es):
     """Role tối thiểu cho web app: đọc alerts/events, ghi incidents/ioc/audit."""
     es.security.put_role(name="soc_app", cluster=["monitor"], indices=[
-        {"names": [INDEX["alerts"], INDEX["events_lanl"], INDEX["events_cert"]],
+        {"names": [INDEX["alerts"], INDEX["events_lanl"]],
          "privileges": ["read", "view_index_metadata"]},
         {"names": [INDEX["incidents"], INDEX["ioc"], INDEX["alerts"]],
          "privileges": ["read", "write", "view_index_metadata"]},

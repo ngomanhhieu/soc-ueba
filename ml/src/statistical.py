@@ -4,7 +4,7 @@ Hai góc nhìn, đúng như UEBA thực tế:
   * self-baseline: so user hôm nay với chính user đó các ngày trước (z-score mở rộng dần)
   * peer-baseline: so user với các user cùng nhóm trong cùng ngày (robust z: median/IQR)
 stat_score = trung bình 3 độ lệch dương lớn nhất, ép về [0, 1].
-Dùng chung cho LANL (mặc định) và CERT (truyền cols/user_col/peer_col khác).
+Dùng cho LANL (cols/user_col/peer_col có thể truyền khác).
 """
 import numpy as np
 import pandas as pd
